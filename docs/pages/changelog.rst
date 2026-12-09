@@ -2,6 +2,12 @@
 History
 =======
 
+0.21.1 (2026-12-09)
+-------------------
+* uv lock --upgrade (`#193 <https://github.com/capellaspace/console-client/pull/193>`_)
+* add adaptive retries for oversized catalog search responses (`#192 <https://github.com/capellaspace/console-client/pull/192>`_)
+
+
 0.21.0 (2026-11-09)
 -------------------
 * on behalf tasking for create_tasking_request & create_repeat_request (`#189 <https://github.com/capellaspace/console-client/pull/189>`_)
