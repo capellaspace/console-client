@@ -26,6 +26,15 @@ from .test_data import (
 MOCK_ASSET_HREF = create_mock_asset_hrefs()["HH"]["href"]
 
 
+def _search_too_large_error(maximum_limit):
+    return {
+        "error": {
+            "code": "SEARCH_RESPONSE_TOO_LARGE",
+            "detail": {"maximumLimit": maximum_limit, "restartFromPage": 1},
+        }
+    }
+
+
 def pytest_collection_modifyitems(session, config, items):
     """Preserve the suite-wide optional-response behavior for HTTP mocks."""
     for item in items:
@@ -384,6 +393,101 @@ def multi_page_search_client(verbose_test_client, auth_httpx2_mock):
         json=get_canned_search_results_multi_page_page2(),
     )
     yield verbose_test_client
+
+
+@pytest.fixture
+def sync_retry_search_client(test_client, auth_httpx2_mock, monkeypatch):
+    search_url = f"{CONSOLE_API_URL}/catalog/search"
+    monkeypatch.setattr(search_modules, "CATALOG_MAX_PAGE_SIZE", 4)
+    for page_size, maximum_limit in ((4, 2), (2, 1)):
+        auth_httpx2_mock.add_response(
+            url=search_url,
+            method="POST",
+            match_json={"limit": page_size},
+            status_code=422,
+            json=_search_too_large_error(maximum_limit),
+        )
+    auth_httpx2_mock.add_response(
+        url=search_url,
+        method="POST",
+        match_json={"limit": 1},
+        json={"features": [{"id": "retry"}], "numberMatched": 1},
+    )
+    yield test_client
+
+
+@pytest.fixture
+def partial_retry_search_client(test_client, auth_httpx2_mock, monkeypatch):
+    search_url = f"{CONSOLE_API_URL}/catalog/search"
+    monkeypatch.setattr(search_modules, "CATALOG_MAX_PAGE_SIZE", 4)
+    retry_features = [{"id": str(index), "attempt": "retry"} for index in range(5)]
+    auth_httpx2_mock.add_response(
+        url=search_url,
+        method="POST",
+        match_json={"limit": 4},
+        json={
+            "features": [{"id": str(index), "attempt": "initial"} for index in range(4)],
+            "numberMatched": 5,
+            "links": [{"rel": "next", "href": f"{search_url}?page=2"}],
+        },
+    )
+    auth_httpx2_mock.add_response(
+        url=f"{search_url}?page=2",
+        method="POST",
+        match_json={"limit": 4, "page": 2},
+        status_code=422,
+        json=_search_too_large_error(2),
+    )
+    for page, features in enumerate((retry_features[:2], retry_features[2:4], retry_features[4:]), start=1):
+        auth_httpx2_mock.add_response(
+            url=search_url if page == 1 else f"{search_url}?page={page}",
+            method="POST",
+            match_json={"limit": 2, **({} if page == 1 else {"page": page})},
+            json={
+                "features": features,
+                "numberMatched": 5,
+                "links": [{"rel": "next", "href": f"{search_url}?page={page + 1}"}] if page < 3 else [],
+            },
+        )
+    yield test_client
+
+
+@pytest.fixture
+def threaded_retry_search_client(test_client, auth_httpx2_mock, monkeypatch):
+    search_url = f"{CONSOLE_API_URL}/catalog/search"
+    monkeypatch.setattr(search_modules, "CATALOG_MAX_PAGE_SIZE", 4)
+    retry_features = [{"id": str(index), "attempt": "retry"} for index in range(5)]
+    for _ in range(2):
+        auth_httpx2_mock.add_response(
+            url=search_url,
+            method="POST",
+            match_json={"limit": 1},
+            json={"features": [], "numberMatched": 5},
+        )
+    auth_httpx2_mock.add_response(
+        url=search_url,
+        method="POST",
+        match_json={"limit": 4, "page": 1},
+        json={
+            "features": [{"id": str(index), "attempt": "initial"} for index in range(4)],
+            "numberMatched": 5,
+        },
+    )
+    auth_httpx2_mock.add_response(
+        url=search_url,
+        method="POST",
+        match_json={"limit": 4, "page": 2},
+        status_code=422,
+        json=_search_too_large_error(2),
+    )
+    for page, features in enumerate((retry_features[:2], retry_features[2:4], retry_features[4:]), start=1):
+        auth_httpx2_mock.add_response(
+            url=search_url,
+            method="POST",
+            match_json={"limit": 2, "page": page},
+            json={"features": features, "numberMatched": 5},
+        )
+    yield test_client
 
 
 @pytest.fixture

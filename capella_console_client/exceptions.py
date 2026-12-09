@@ -76,6 +76,24 @@ class ValidationError(CapellaConsoleClientError):
     pass
 
 
+class SearchResponseTooLargeError(CapellaConsoleClientError):
+    @property
+    def maximum_limit(self) -> int | None:
+        return self._integer_detail("maximumLimit")
+
+    @property
+    def restart_from_page(self) -> int | None:
+        return self._integer_detail("restartFromPage")
+
+    def _integer_detail(self, key: str) -> int | None:
+        try:
+            value = self.data["detail"][key]
+        except (KeyError, TypeError):
+            return None
+
+        return value if type(value) is int else None
+
+
 DEFAULT_ERROR_CODE = "GENERAL_API_ERROR"
 INVALID_TOKEN_ERROR_CODE = "INVALID_TOKEN"  # nosec B105 - API error code constant, not a password
 INVALID_API_KEY_ERROR_CODE = "INVALID_API_KEY"
@@ -85,6 +103,7 @@ NOT_AUTHORIZED_ERROR_CODE = "NOT_AUTHORIZED"
 ORDER_VALIDATION_ERROR_CODE = "ORDER_VALIDATION_ERROR"
 CONTRACT_NOT_FOUND = "CONTRACT_NOT_FOUND"
 VALIDATION_ERROR = "VALIDATION_ERROR"
+SEARCH_RESPONSE_TOO_LARGE_ERROR_CODE = "SEARCH_RESPONSE_TOO_LARGE"
 
 UNAUTHORIZED_MESSAGE = "unauthorized"
 
@@ -97,6 +116,7 @@ ERROR_CODES = {
     ORDER_VALIDATION_ERROR_CODE: OrderValidationError,
     CONTRACT_NOT_FOUND: ContractNotFoundError,
     VALIDATION_ERROR: ValidationError,
+    SEARCH_RESPONSE_TOO_LARGE_ERROR_CODE: SearchResponseTooLargeError,
 }
 
 ERROR_CODES_BY_MESSAGE_SNIP = {

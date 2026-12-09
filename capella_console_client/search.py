@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 
 from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
 
+from capella_console_client.catalog_search_retry import run_catalog_search_with_retry
 from capella_console_client.config import (
     CATALOG_DEFAULT_LIMIT,
     CATALOG_MAX_PAGE_SIZE,
@@ -421,17 +422,16 @@ class StacSearch(AbstractSearch):
 
     def fetch_all(self) -> StacSearchResult:
         logger.info(f"searching catalog with payload {json.dumps(self.payload)}")
-        if not self.threaded:
-            return self._fetch_all_sync()
-        else:
-            return self._fetch_all_threaded()
+        fetch = self._fetch_all_threaded if self.threaded else self._fetch_all_sync
+        page_size = min(CATALOG_MAX_PAGE_SIZE, self.payload["limit"])
+        return run_catalog_search_with_retry(fetch, page_size)
 
-    def _fetch_all_sync(self) -> StacSearchResult:
+    def _fetch_all_sync(self, page_size: int) -> StacSearchResult:
         search_result = StacSearchResult(request_body=self.payload)
         cur_payload = deepcopy(self.payload)
 
         # limit page size
-        cur_payload["limit"] = min(CATALOG_MAX_PAGE_SIZE, self.payload["limit"])
+        cur_payload["limit"] = page_size
 
         page_cnt = 1
         next_href = None
@@ -442,7 +442,7 @@ class StacSearch(AbstractSearch):
             _log_page_query(page_cnt=page_cnt, start=start, end=end)
 
             # safeguard to not step over 10000
-            if start + cur_payload["limit"] > CATALOG_STAC_MAX_ITEM_RETURN:
+            if start + page_size > CATALOG_STAC_MAX_ITEM_RETURN:
                 # translate limit/ page for last request
                 missing = CATALOG_STAC_MAX_ITEM_RETURN - len(search_result)
                 if not missing:
@@ -481,9 +481,9 @@ class StacSearch(AbstractSearch):
         search_result.log_summary()
         return search_result
 
-    def _fetch_all_threaded(self) -> StacSearchResult:
+    def _fetch_all_threaded(self, page_size: int) -> StacSearchResult:
         search_result = StacSearchResult(request_body=self.payload)
-        page_payloads = self._get_page_payloads()
+        page_payloads = self._get_page_payloads(page_size)
 
         if not page_payloads:
             return search_result
@@ -499,13 +499,13 @@ class StacSearch(AbstractSearch):
         search_result.log_summary()
         return search_result
 
-    def _get_page_payloads(self) -> list[dict[str, Any]]:
+    def _get_page_payloads(self, page_size: int) -> list[dict[str, Any]]:
         # ping for how many matches in total
         cur_payload = {**self.payload, "limit": 1}
         single_match_page = _page_search(self.session, cur_payload)
         number_matched = single_match_page["numberMatched"]
 
-        num_pages = ceil(min(number_matched, self.payload["limit"]) / CATALOG_MAX_PAGE_SIZE)
+        num_pages = ceil(min(number_matched, self.payload["limit"]) / page_size)
         if num_pages == 0:
             return []
 
@@ -514,18 +514,15 @@ class StacSearch(AbstractSearch):
         return_size_multiple_suffix = "s" if return_size > 0 else ""
         num_pages_multiple_suffix = "s" if num_pages > 0 else ""
         logger.info(
-            f"Matched a total of {number_matched} stac item{number_matched_multiple_suffix} - fetching in {num_pages} parallel request{num_pages_multiple_suffix} (page size {CATALOG_MAX_PAGE_SIZE}) - returning up to {return_size} item{return_size_multiple_suffix}"
+            f"Matched a total of {number_matched} stac item{number_matched_multiple_suffix} - fetching in {num_pages} parallel request{num_pages_multiple_suffix} (page size {page_size}) - returning up to {return_size} item{return_size_multiple_suffix}"
         )
 
-        payloads = [
-            {**self.payload, "limit": min(CATALOG_MAX_PAGE_SIZE, self.payload["limit"]), "page": i}
-            for i in range(1, num_pages + 1)
-        ]
+        payloads = [{**self.payload, "limit": page_size, "page": i} for i in range(1, num_pages + 1)]
 
         # safeguard to not step over 10000
         overflow = payloads[-1]["limit"] * payloads[-1]["page"] > CATALOG_STAC_MAX_ITEM_RETURN
         if overflow:
-            offset = payloads[-1]["limit"] * payloads[-2]["page"]
+            offset = page_size * payloads[-2]["page"]
             missing = CATALOG_STAC_MAX_ITEM_RETURN - offset
             payloads[-1]["limit"] = missing
             payloads[-1]["page"] = int(offset / missing) + 1
