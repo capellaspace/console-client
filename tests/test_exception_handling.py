@@ -6,6 +6,7 @@ from capella_console_client.exceptions import (
     CapellaConsoleClientError,
     CollectionAccessDeniedError,
     OrderExpiredError,
+    SearchResponseTooLargeError,
     ValidationError,
     handle_error_response_and_raise,
 )
@@ -40,6 +41,16 @@ def create_mock_response(resp):
                 }
             },
             ValidationError,
+        ),
+        (
+            {
+                "error": {
+                    "message": "Search response too large",
+                    "code": "SEARCH_RESPONSE_TOO_LARGE",
+                    "detail": {"maximumLimit": 500, "restartFromPage": 1},
+                }
+            },
+            SearchResponseTooLargeError,
         ),
     ],
 )
